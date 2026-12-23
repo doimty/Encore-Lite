@@ -55,5 +55,9 @@ ImportTable encore_parse_imports(const Bytes &data);         // throws std::runt
 // Throws std::runtime_error when the image cannot be rewritten; it is then used as it is.
 Bytes encore_rewrite_macho(const Bytes &original, const RewriteSettings &settings, const Findings &found, ExportSource &exports,
                            bool widget, RewriteReport &report);
+// Whether the image has a strong import iOS 16 lacks, so it genuinely has to be rewritten. Reads only the import tables, which
+// are never in the encrypted range, so it answers for an image that is still encrypted. Binaries the rewriter cannot touch
+// (no chained fixups) answer false: it would copy them unchanged anyway.
+bool encore_needs_rewrite(const Bytes &original, const RewriteSettings &settings, const Findings &found, ExportSource &exports);
 // Exported names and re-exported libraries of a Mach-O file (the compat library).
 void encore_read_library(const Bytes &data, std::unordered_set<std::string> &exports, std::vector<std::string> &reexports);

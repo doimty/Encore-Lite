@@ -371,3 +371,21 @@ Bytes encore_rewrite_macho(const Bytes &original, const RewriteSettings &S, cons
     } catch (const std::runtime_error &) {}                  // leave those imports as they are
     return data;
 }
+
+bool encore_needs_rewrite(const Bytes &original, const RewriteSettings &S, const Findings &found, ExportSource &sys) {
+    ImportTable info;
+    try { info = encore_parse_imports(original); } catch (const std::runtime_error &) { return false; }   // classic binds: untouched
+    auto known = [](const std::map<std::string, std::unordered_set<std::string>> &m, const std::string &leaf, const std::string &n) {
+        auto it = m.find(leaf); return it != m.end() && it->second.count(n) != 0;
+    };
+    for (auto &e : info.entries) {
+        if (e.weak || e.ordinal < 1 || e.ordinal > info.libraries.size() || !isSystem(e.library)) continue;
+        const std::string leaf = encore_library_leaf(e.library), &n = e.name;
+        if (S.splitOverlaySymbols.count(n)) continue;
+        // A strong system import absent on iOS 16 (or named by the probe/catalog) aborts dyld unless rewritten.
+        if (known(found.missing, leaf, n) || S.catalog.count(leaf + "\t" + n) ||
+            (sys.listed(e.library) && !sys.has(e.library, n)))
+            return true;
+    }
+    return false;
+}

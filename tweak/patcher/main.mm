@@ -260,8 +260,12 @@ static std::vector<Change> rewriteApp(NSString *app, const RewriteSettings &sett
             changes.push_back({rel, std::move(out), signingFor(original)});
         } catch (const std::runtime_error &e) {
             if (verbose) say(@"  %@: left as it is (%s)", rel, e.what());
-            // An extension that could not be decrypted stays as it was. Without a framework the app itself would not start.
-            if (encore_is_encrypted(original) && [rel rangeOfString:@".appex/"].location == NSNotFound) fail(@"%@ is still encrypted", rel);
+            // A binary the rewriter never changes (no chained fixups: an Objective-C or prebuilt SDK framework) keeps its
+            // original file. Encrypted is fine there: it was not re-signed, so iOS still decrypts it at runtime as the App
+            // Store delivered it. Only a chained-fixup binary we must edit but cannot read (still encrypted) is fatal, and an
+            // extension is skipped rather than blocking the whole app.
+            if (encore_is_encrypted(original) && [rel rangeOfString:@".appex/"].location == NSNotFound
+                    && encore_needs_rewrite(original, settings, found, exports)) fail(@"%@ is still encrypted", rel);
         }
     }
     return changes;
