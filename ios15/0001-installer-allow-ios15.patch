@@ -1,0 +1,18 @@
+--- a/tweak/installer/EncoreInstaller.m
++++ b/tweak/installer/EncoreInstaller.m	2026-12-23 23:33:23.563214213 +0000
+@@ -1,4 +1,4 @@
+-// EncoreInstaller: let iOS 16 download and install apps that require iOS 17 or 18.
++// EncoreInstaller: let iOS 15 and 16 download and install apps that require iOS 17 or 18.
+ //
+ // Loaded into installd and its helpers, where the installer compares an app's minimum version with the system's, and
+ // into appstored, where the App Store tells Apple which version to send. Apps from Apple are left alone.
+@@ -117,7 +117,8 @@
+ 
+ __attribute__((constructor)) static void start(void) {
+     @autoreleasepool {
+-        if (NSProcessInfo.processInfo.operatingSystemVersion.majorVersion != 16) return;
++        NSInteger major = NSProcessInfo.processInfo.operatingSystemVersion.majorVersion;
++        if (major != 15 && major != 16) return;   // iOS 15 port: same MIBundle / AMSDevice selectors, missing ones are skipped by hook()
+         hookInstaller();
+         if (!strcmp(getprogname(), "appstored")) hookStore();
+         os_log(OS_LOG_DEFAULT, "EncoreInstaller: loaded in %{public}s", getprogname());
