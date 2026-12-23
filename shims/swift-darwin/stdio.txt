@@ -1,0 +1,9 @@
+_$s6Darwin5stdinSpySo7__sFILEVGvM
+_$s6Darwin5stdinSpySo7__sFILEVGvg
+_$s6Darwin5stdinSpySo7__sFILEVGvs
+_$s6Darwin6stderrSpySo7__sFILEVGvM
+_$s6Darwin6stderrSpySo7__sFILEVGvg
+_$s6Darwin6stderrSpySo7__sFILEVGvs
+_$s6Darwin6stdoutSpySo7__sFILEVGvM
+_$s6Darwin6stdoutSpySo7__sFILEVGvg
+_$s6Darwin6stdoutSpySo7__sFILEVGvs

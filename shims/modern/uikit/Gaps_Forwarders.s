@@ -1,0 +1,32 @@
+// Overlay gaps slice: UIListContentConfiguration.ImageProperties.strokeColor / strokeWidth.
+//
+// iOS 27 renamed the iOS 16 SPI properties `_strokeColor` / `_strokeWidth` of the (resilient) struct to
+// `strokeColor` / `strokeWidth`. Accessors have identical signatures (value in the first argument register,
+// the struct's address in the self register), so the new names are tail branches to the iOS 16 accessors, which
+// libswiftUIKit.dylib (re-exported by EncoreModern16) provides.
+.text
+.p2align 2
+
+.globl _$s5UIKit26UIListContentConfigurationV15ImagePropertiesV11strokeColorSo7UIColorCSgvg
+_$s5UIKit26UIListContentConfigurationV15ImagePropertiesV11strokeColorSo7UIColorCSgvg:
+    b _$s5UIKit26UIListContentConfigurationV15ImagePropertiesV12_strokeColorSo7UIColorCSgvg
+
+.globl _$s5UIKit26UIListContentConfigurationV15ImagePropertiesV11strokeColorSo7UIColorCSgvs
+_$s5UIKit26UIListContentConfigurationV15ImagePropertiesV11strokeColorSo7UIColorCSgvs:
+    b _$s5UIKit26UIListContentConfigurationV15ImagePropertiesV12_strokeColorSo7UIColorCSgvs
+
+.globl _$s5UIKit26UIListContentConfigurationV15ImagePropertiesV11strokeColorSo7UIColorCSgvM
+_$s5UIKit26UIListContentConfigurationV15ImagePropertiesV11strokeColorSo7UIColorCSgvM:
+    b _$s5UIKit26UIListContentConfigurationV15ImagePropertiesV12_strokeColorSo7UIColorCSgvM
+
+.globl _$s5UIKit26UIListContentConfigurationV15ImagePropertiesV11strokeWidth12CoreGraphics7CGFloatVvg
+_$s5UIKit26UIListContentConfigurationV15ImagePropertiesV11strokeWidth12CoreGraphics7CGFloatVvg:
+    b _$s5UIKit26UIListContentConfigurationV15ImagePropertiesV12_strokeWidth12CoreGraphics7CGFloatVvg
+
+.globl _$s5UIKit26UIListContentConfigurationV15ImagePropertiesV11strokeWidth12CoreGraphics7CGFloatVvs
+_$s5UIKit26UIListContentConfigurationV15ImagePropertiesV11strokeWidth12CoreGraphics7CGFloatVvs:
+    b _$s5UIKit26UIListContentConfigurationV15ImagePropertiesV12_strokeWidth12CoreGraphics7CGFloatVvs
+
+.globl _$s5UIKit26UIListContentConfigurationV15ImagePropertiesV11strokeWidth12CoreGraphics7CGFloatVvM
+_$s5UIKit26UIListContentConfigurationV15ImagePropertiesV11strokeWidth12CoreGraphics7CGFloatVvM:
+    b _$s5UIKit26UIListContentConfigurationV15ImagePropertiesV12_strokeWidth12CoreGraphics7CGFloatVvM

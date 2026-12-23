@@ -1,0 +1,26 @@
+--- a/dyld/Loader.cpp
++++ b/dyld/Loader.cpp
+@@ -42,6 +42,10 @@
+ #include "RosettaSupport.h"
+ #include "Tracing.h"
+ #include "Utils.h"
++#if defined(ENCORE_SDK16) && (BUILDING_UNIT_TESTS || (BUILDING_DYLD && TARGET_OS_IOS))
++#include "SDK16.h"
++#endif
++
+ 
+ 
+ #if __has_include(<System/mach/dyld_pager.h>)
+@@ -2284,6 +2288,12 @@
+         if ( result.targetLoader->hasExportedSymbol(diag, state, symbolName, Loader::staticLink, &result, &alreadySearched) ) {
++#if defined(ENCORE_SDK16) && (BUILDING_UNIT_TESTS || (BUILDING_DYLD && TARGET_OS_IOS))
++            #include "StaticArray.inc.cpp"
++#endif
+             return result;
+         }
++#if defined(ENCORE_SDK16) && (BUILDING_UNIT_TESTS || (BUILDING_DYLD && TARGET_OS_IOS))
++        #include "SDK16.inc.cpp"
++#endif
+     }
+     if ( weakImport ) {
+         // ok to be missing, bind to NULL

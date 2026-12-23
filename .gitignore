@@ -1,0 +1,17 @@
+.DS_Store
+*.iml
+.idea/
+build/
+local/
+*.ipa
+*.deb
+*.dmg
+*.raw
+*.bin
+!docs/**
+!scripts/**
+
+__pycache__/
+
+# Apple's symbol tables: supply your own (README.md)
+shims/modern/swift/SFSymbols/SymbolOrderData.swift

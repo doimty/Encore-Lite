@@ -1,0 +1,15 @@
+--- a/installfix.c
++++ b/installfix.c
+@@ -46,0 +47,6 @@
++/* This comparison classifies legacy Watch layouts. Always preserve the
++   system result and error, including a failed comparison for newer apps. */
++static int legacy_watch_layout_test(obj_t version) {
++    return version && strncmp(cstr(version), "2.9.9", sizeof "2.9.9") == 0;
++}
++
+@@ -51,0 +58 @@
++    if (legacy_watch_layout_test(osv)) return r;
+@@ -59,0 +67 @@
++    if (legacy_watch_layout_test(osv)) return r;
+@@ -67,0 +76 @@
++    if (legacy_watch_layout_test(osv)) return r;

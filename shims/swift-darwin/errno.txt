@@ -1,0 +1,14 @@
+_$s6Darwin14POSIXErrorCodeO11EWOULDBLOCKACvgZ
+_$s6Darwin14POSIXErrorCodeO5ELASTACvgZ
+_$s6Darwin14POSIXErrorCodeO8rawValueACSgs5Int32V_tcfC
+_$s6Darwin14POSIXErrorCodeO8rawValues5Int32Vvg
+_$s6Darwin14POSIXErrorCodeO8rawValues5Int32VvpMV
+_$s6Darwin14POSIXErrorCodeOMa
+_$s6Darwin14POSIXErrorCodeOMn
+_$s6Darwin14POSIXErrorCodeON
+_$s6Darwin14POSIXErrorCodeOSHAAMc
+_$s6Darwin14POSIXErrorCodeOSQAAMc
+_$s6Darwin14POSIXErrorCodeOSYAAMc
+_$s6Darwin5errnos5Int32VvM
+_$s6Darwin5errnos5Int32Vvg
+_$s6Darwin5errnos5Int32Vvs
