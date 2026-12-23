@@ -4,8 +4,8 @@
 It is published at <https://repo.px86.dev>. The iOS 27 SwiftUI family is Apple's code, so it is not part of the package: apps
 that need it are adapted for iOS 16's SwiftUI, and may not work.
 
-It needs iOS 16, a rootful jailbreak on an A11 or older (`iphoneos-arm`), ElleKit, and AppSync Unified, whose source
-(`https://cydia.akemi.ai`) people add themselves.
+It needs iOS 16, a rootful jailbreak on an A11 or older (`iphoneos-arm`), ElleKit, and AppSync Unified. The repository also carries
+AppSync Unified, so that Sileo can install it as a dependency: the author's official release, unmodified, with its source.
 
 ## What happens
 
