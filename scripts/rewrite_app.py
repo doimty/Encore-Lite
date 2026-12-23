@@ -375,6 +375,8 @@ RENAMED_IMPORTS = {
     # `#available` up to the app's minimum; only EncoreModern16 has it (shims/modern/runtime/Availability.c).
     '__availability_version_check': '_encore_availability_check',
 }
+# swift-perception as a framework: it has to choose Observation like the app, which was built for iOS 17 without asking.
+PERCEPTION = {'Perception', 'PerceptionCore'}
 
 
 def rewrite_macho(src, dst, catalog, missing, exports, forced, compat_path,
@@ -535,13 +537,20 @@ def rewrite_macho(src, dst, catalog, missing, exports, forced, compat_path,
         struct.pack_into('<II', data, 16, ncmds + len(added_paths),
                          sizeofcmds + len(lc_block))
 
+    own_name, off = None, 32                                 # this library's own name
+    for _ in range(ncmds):
+        cmd, cmdsize = struct.unpack_from('<II', original, off)
+        if cmd == 0xD:
+            start = off + struct.unpack_from('<I', original, off + 8)[0]
+            own_name = macho.lib_leaf(original[start:original.index(b'\0', start)].decode('utf-8', 'replace'))
+        off += cmdsize
     # Imports the compat library wraps under a shorter name of its own: rename in place, then bind it there.
     for ent in info['entries']:
         replacement = RENAMED_IMPORTS.get(ent['name'])
         # On iOS 16's SwiftUI only widget extensions are told their minimum is available: an app there would reach
         # newer SwiftUI that does not exist, while a widget's fallback loses the margins and background iOS 17 gave it.
         if ent['name'] == '__availability_version_check' and compat_path.endswith('/EncoreApps16.dylib') and not widget:
-            replacement = None
+            replacement = '_encore_observation_check' if own_name in PERCEPTION else None
         if replacement and replacement in exports:
             start = ent['name_offset']
             data[start:start + len(ent['name'])] = replacement.encode().ljust(len(ent['name']), b'\0')

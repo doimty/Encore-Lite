@@ -321,6 +321,15 @@ compression priorities; empty traits size it to zero (every `Toggle` switch spil
 `UIHostingViewBase` lets both axes derive an intrinsic size from the layout size; without it auto layout saw no
 height and self-sizing cells kept the estimate. `encore-swiftui-harness sizing` prints what UIKit gets.
 
+### swift-perception in apps on iOS 16's SwiftUI
+
+These apps are told the truth, with one exception: swift-perception when it is a framework of its own (`Perception`,
+`PerceptionCore`). GameChanger, built for iOS 17, carries it built for iOS 15 and stopped at its first screen with "Could not cast
+value of type `PerceptionCore._PerceptionRegistrar` to `Observation.ObservationRegistrar`". The rewriters bind that framework's
+check to `encore_observation_check`, which says yes to iOS 17 only: for it, the framework uses Observation, which `EncoreApps16`
+provides; for iOS 18 it would call Swift runtime functions that iOS 16 lacks. An app that links swift-perception into its own
+program is not covered.
+
 ## Widget extensions and `#available`
 
 `rewrite_app.py` also renames `__availability_version_check` in widget extensions (never in apps on iOS 16's

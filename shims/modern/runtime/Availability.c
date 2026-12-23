@@ -2,7 +2,7 @@
 // and uses the newer API regardless, while a dependency built for an older target asks at run time and, told the
 // truth, takes the old path: the two halves then disagree (swift-perception in Proton VPN force-casts its own
 // registrar to Observation's and traps). Versions above the minimum are answered truthfully, so nothing newer is
-// switched on. Only apps on the ported SwiftUI use this: rewrite_app.py renames their import of
+// switched on. Only apps on the ported SwiftUI and widgets use encore_availability_check: rewrite_app.py renames their import of
 // __availability_version_check to the function below.
 #include <CoreFoundation/CoreFoundation.h>
 #include <dispatch/dispatch.h>
@@ -24,6 +24,17 @@ static void read_minimum(void *unused) {
     uint32_t minor = CFArrayGetCount(parts) > 1 ? (uint32_t)CFStringGetIntValue(CFArrayGetValueAtIndex(parts, 1)) : 0;
     minimum = major << 16 | (minor & 0xff) << 8;
     CFRelease(parts);
+}
+
+// The same for iOS 17 only, for swift-perception's own framework in apps on iOS 16's SwiftUI. What it does for iOS 17 is use
+// Observation, which the compat library provides; for later versions it would call Swift runtime functions iOS 16 lacks.
+__attribute__((visibility("default"), used))
+bool encore_observation_check(uint32_t count, encore_build_version versions[]) {
+    static dispatch_once_t once;
+    dispatch_once_f(&once, NULL, read_minimum);
+    for (uint32_t i = 0; i < count; i++)
+        if (versions[i].platform == PLATFORM_IOS && versions[i].version >> 16 == 17 && versions[i].version <= minimum) return true;
+    return _availability_version_check(count, versions);
 }
 
 __attribute__((visibility("default"), used))
