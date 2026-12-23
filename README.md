@@ -6,8 +6,11 @@ An app's binaries are rewritten so that the APIs iOS 16 lacks come from shared c
 keybag, media and network services stay iOS 16's own. Newer SwiftUI apps can use iOS 27's SwiftUI, relinked from the shared
 cache as ordinary libraries.
 
-This is a research project for one device. It is not a tweak you can install, and **a fresh clone does not build**: it needs
-inputs that cannot be distributed (below).
+There is a package for Sileo at <https://repo.px86.dev>. It adapts apps on the phone, right after the App Store installs them, and
+covers apps that work with iOS 16's own SwiftUI. See [docs/TWEAK.md](docs/TWEAK.md).
+
+This is a research project tested on one device, and **a fresh clone does not build**: it needs inputs that cannot be
+distributed (below).
 
 ## Limits
 
@@ -22,7 +25,8 @@ widget crashes, and widgets can exceed iOS 16's memory limit.
    points those imports at the compatibility library, signs it again and replaces the files after a backup.
    See [docs/REWRITE-IOS16.md](docs/REWRITE-IOS16.md).
 2. `shims/` holds the libraries: `EncoreApps16` for apps on iOS 16's SwiftUI, `EncoreModern16` for apps on the ported one.
-3. `scripts/modern/` relinks the iOS 27 SwiftUI family. [docs/modern](docs/modern) describes the parts it needs from UIKit,
+3. `tweak/` does step 1 on the phone itself, for apps on iOS 16's SwiftUI.
+4. `scripts/modern/` relinks the iOS 27 SwiftUI family. [docs/modern](docs/modern) describes the parts it needs from UIKit,
    Foundation, the Swift runtime and the graphics stack.
 
 [docs/RUNTIME.md](docs/RUNTIME.md) explains the individual fixes.

@@ -16,6 +16,8 @@ void args_usage(FILE *out, const char *progname) {
 "      --execs-only  stream framed Mach-O records on stdout (events go to\n"
 "                    stderr); no zip on device, out-ipa ignored. Frame:\n"
 "                    [u32be plen][plen-byte path][u64be size][size bytes].\n"
+"      --out-dir     out-ipa is an existing folder; leave the decrypted .app in\n"
+"                    it instead of packing an IPA.\n"
 "      bundle-id     CFBundleIdentifier; empty string skips SBS and uses\n"
 "                    ptrace-only spawn (required for appex extensions).\n"
 "      bundle-src    absolute path to the installed .app on disk.\n"
@@ -63,6 +65,7 @@ const char *args_parse(int argc, char **argv,
         if (parse_global(a, out_globals)) continue;
         if (eq(a, "--skip-appex")) { out_decrypt->skip_appex = 1; continue; }
         if (eq(a, "--execs-only")) { out_decrypt->execs_only = 1; continue; }
+        if (eq(a, "--out-dir")) { out_decrypt->out_dir = 1; continue; }
 
         if (subcmd == NULL && a[0] != '-') {
             // First non-flag is the subcommand (or, in the backward-compat

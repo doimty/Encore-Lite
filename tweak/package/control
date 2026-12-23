@@ -1,0 +1,12 @@
+Package: dev.px86.encore-lite
+Name: Encore Lite
+Version: 0.1.0
+Architecture: iphoneos-arm
+Section: Tweaks
+Maintainer: px86 <68357832+px86-dev@users.noreply.github.com>
+Author: px86
+Depends: firmware (>= 16.0), firmware (<< 17.0), ellekit, ai.akemi.appsyncunified, ldid, launchctl
+Description: Run App Store apps that need iOS 17 or 18 on iOS 16.
+ Get an app from the App Store as usual. Encore Lite lets iOS 16 install it,
+ then adapts it on the phone so it opens. This takes a moment after each
+ install or update. Not every app works.

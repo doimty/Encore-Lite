@@ -117,10 +117,16 @@ static int run_decrypt(const decrypt_args_t *a) {
     }
 
     char staging[4096];
-    snprintf(staging, sizeof(staging), "/tmp/ipadecrypt-%d", getpid());
-    fs_mkdirs(staging);
     char payload[4096];
-    snprintf(payload, sizeof(payload), "%s/Payload", staging);
+    if (a->out_dir) {
+        // The caller's folder: the .app goes straight into it and stays.
+        snprintf(staging, sizeof(staging), "%s/%s", a->out_ipa, app_name);
+        snprintf(payload, sizeof(payload), "%s", a->out_ipa);
+    } else {
+        snprintf(staging, sizeof(staging), "/tmp/ipadecrypt-%d", getpid());
+        fs_mkdirs(staging);
+        snprintf(payload, sizeof(payload), "%s/Payload", staging);
+    }
     mkdir(payload, 0755);
     char bundle_dst[4096];
     snprintf(bundle_dst, sizeof(bundle_dst), "%s/%s", payload, app_name);
@@ -143,6 +149,11 @@ static int run_decrypt(const decrypt_args_t *a) {
     }
     if (!a->skip_appex) {
         decrypt_appexes(a->bundle_src, bundle_dst);
+    }
+
+    if (a->out_dir) {
+        emit(LOG_INFO, "done", NULL, "done");
+        return 0;
     }
 
     if (a->execs_only) {

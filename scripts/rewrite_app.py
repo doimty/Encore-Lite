@@ -101,6 +101,13 @@ def ported_exports(library_path):
     return symbols
 
 
+def absent_framework(path):
+    """A public framework iOS 16 does not ship. A private one may share its name (FinanceKit), and an earlier experiment may
+    have put a file there on the phone: neither counts."""
+    images = ios16_cache_images()
+    return bool(images) and path.startswith('/System/Library/Frameworks/') and path not in images
+
+
 def ios16_exports(library_path):
     """Symbols a load of this install path provides on the phone: iOS 16's exports (including re-exports),
     or the ported library's."""
@@ -109,7 +116,7 @@ def ios16_exports(library_path):
     if library_path not in _tbd_cache:
         tbd = os.path.join(IOS16_TBDS, os.path.basename(library_path) + '.tbd')
         symbols = set()
-        if os.path.isfile(tbd):
+        if os.path.isfile(tbd) and not absent_framework(library_path):
             with open(tbd) as f:
                 symbols = set(re.findall(r"[A-Za-z0-9_$.]+", f.read()))
         _tbd_cache[library_path] = symbols
@@ -443,10 +450,8 @@ def rewrite_macho(src, dst, catalog, missing, exports, forced, compat_path,
             name_off, = struct.unpack_from('<I', data, off + 8)
             end = data.index(b'\0', off + name_off)
             path = data[off + name_off:end].decode('utf-8', 'replace')
-            images = ios16_cache_images()
-            absent = (path.startswith('/System/Library/Frameworks/') and images and path not in images)
             if path.startswith(('/System/Library/', '/usr/lib/swift/')) and (
-                    absent or macho.lib_leaf(path) in unavailable_libs):
+                    absent_framework(path) or macho.lib_leaf(path) in unavailable_libs):
                 struct.pack_into('<I', data, off, macho.LC_LOAD_WEAK_DYLIB)
         off += cmdsize
 
@@ -473,7 +478,8 @@ def rewrite_macho(src, dst, catalog, missing, exports, forced, compat_path,
                          and bool(ios16_exports(lib_path)) and name not in ios16_exports(lib_path)
                          and name not in SPLIT_OVERLAY_SYMBOLS)
         missing_here = ((leaf, name) in catalog or leaf in UNMAPPED_LIBS or
-                        (leaf in missing and name in missing[leaf]) or in_overlay or absent_in_tbd)
+                        (leaf in missing and name in missing[leaf]) or in_overlay or absent_in_tbd
+                        or absent_framework(lib_path))
         if not missing_here or name in exports or not in_overlay:
             continue
         if leaf not in reexport_overlays:
@@ -596,7 +602,8 @@ def rewrite_macho(src, dst, catalog, missing, exports, forced, compat_path,
                          and bool(ios16_exports(lib_path)) and name not in ios16_exports(lib_path)
                          and name not in SPLIT_OVERLAY_SYMBOLS)
         missing_here = ((leaf, name) in catalog or leaf in UNMAPPED_LIBS or
-                        (leaf in missing and name in missing[leaf]) or in_overlay or absent_in_tbd)
+                        (leaf in missing and name in missing[leaf]) or in_overlay or absent_in_tbd
+                        or absent_framework(lib_path))
         if not missing_here:
             continue
         target_ord = None

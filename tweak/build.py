@@ -1,0 +1,176 @@
+#!/usr/bin/env python3
+"""Build the Sileo package from the compatibility components in build/ and the sources in this folder.
+
+  build.py [--host]      --host: only the Mac build of encore-patch, for tweak/tests
+
+Output: build/tweak/dev.px86.encore-lite_<version>_iphoneos-arm.deb. No Apple files go in; components() lists everything.
+"""
+import hashlib
+import io
+import lzma
+import plistlib
+import subprocess
+import sys
+import tarfile
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parent
+OUT = ROOT / 'build/tweak'
+sys.path.insert(0, str(ROOT / 'scripts'))
+sys.path.insert(0, str(ROOT / 'scripts/modern/relink27'))
+import build_ios16_tbds  # noqa: E402
+import dsc  # noqa: E402
+import rewrite_app  # noqa: E402
+from apple_platform import target_platform  # noqa: E402
+
+PATCHER = [HERE / 'patcher' / n for n in ('metallib.cpp', 'rewrite.cpp', 'exports.cpp', 'main.mm')]
+FLAGS = ['-O2', '-Wall', '-Werror', '-Wno-missing-field-initializers', '-framework', 'Foundation']
+TIME = 1797984000      # fixed, so the same inputs give the same package
+DATA = 'usr/share/encore-lite/'
+TWEAKS = 'Library/MobileSubstrate/DynamicLibraries/'
+
+
+def run(*args):
+    subprocess.run([str(a) for a in args], check=True)
+
+
+def device(sources, name, *flags, entitlements=None):
+    """Compile for the phone with the Mac SDK's Catalyst side, then mark the result as iOS 16."""
+    out = OUT / 'device' / name
+    out.parent.mkdir(parents=True, exist_ok=True)
+    sdk = subprocess.check_output(['xcrun', '--show-sdk-path'], text=True).strip()
+    run('clang++' if any(str(s).endswith(('.cpp', '.mm')) for s in sources) else 'clang', '-target', 'arm64-apple-ios16.0-macabi',
+        '-isysroot', sdk, '-mcpu=apple-a11', '-fobjc-arc', *sources, *FLAGS, *flags, '-o', out)
+    target_platform(out, device=True)
+    run('strip', '-x', out)
+    run('ldid', '-S%s' % (entitlements or ''), out)
+    return out
+
+
+def own_versions():
+    """Names EncoreApps16 implements itself although an iOS 16 library has them, as 'library<TAB>name' lines.
+
+    The phone reads exports from its real libraries, where rewrite_app.py goes by stubs that lack these. All of an app's
+    binaries have to agree: with PHPickerFilter from the overlay in one and from EncoreApps16 in another, they are two types.
+    """
+    cache = dsc.Cache(str(build_ios16_tbds.CACHE))
+    own = rewrite_app.load_exports(ROOT / 'build/mobile/EncoreApps16.dylib')
+    lines = []
+    for path in sorted(cache.by_path):
+        stub = rewrite_app.ios16_exports(path) if build_ios16_tbds.wanted(path) else None
+        if stub:
+            lines += ['%s\t%s\n' % (path, name) for name in sorted((own - stub) & build_ios16_tbds.exports(cache, path))]
+    return ''.join(lines).encode()
+
+
+def data_files():
+    """The rewriter's lists: names newer SDKs have and iOS 16 lacks, by library, and names with special handling."""
+    data = OUT / 'data'
+    data.mkdir(parents=True, exist_ok=True)
+    (data / 'catalog.tsv').write_bytes((ROOT / 'build/sdk/SDK16.tsv').read_bytes() + own_versions())
+    (data / 'forced.txt').write_bytes((ROOT / 'shims/mobile/forced.txt').read_bytes())
+    split = ('shims/swift-darwin/errno.txt', 'shims/swift-darwin/stdio.txt', 'shims/swift-signal/reexports.txt')
+    (data / 'split-overlays.txt').write_bytes(b''.join((ROOT / p).read_bytes() for p in split))
+    return data
+
+
+def job(label, program, **more):
+    return plistlib.dumps(dict(Label=label, ProgramArguments=program, RunAtLoad=True, UserName='root', **more))
+
+
+def components(patcher, installer, data):
+    """Every file of the package: path -> (contents, mode)."""
+    build = ROOT / 'build'
+    binaries = {
+        'usr/bin/encore-patch': patcher,
+        'usr/libexec/encore-lite/decrypt': build / 'decrypt/ipadecrypt-helper-arm64',
+        'usr/libexec/encore-lite/widget-memory': build / 'widget-memory/encore-widget-memory',
+        'usr/lib/EncoreApps16.dylib': build / 'mobile/EncoreApps16.dylib',
+        'usr/lib/swift/libswiftObservation.dylib': build / 'observation/libswiftObservation.dylib',
+        'usr/lib/swift/libswiftSynchronization.dylib': build / 'synchronization/libswiftSynchronization.dylib',
+        'usr/lib/swift/libswift_errno.dylib': build / 'swift-darwin/libswift_errno.dylib',
+        'usr/lib/swift/libswift_stdio.dylib': build / 'swift-darwin/libswift_stdio.dylib',
+        'usr/lib/swift/libswift_signal.dylib': build / 'swift-signal/libswift_signal.dylib',
+        'System/Library/Frameworks/ImagePlayground.framework/ImagePlayground': build / 'image-playground/ImagePlayground',
+        'System/Library/Frameworks/ContactProvider.framework/ContactProvider': build / 'contacts/ContactProvider',
+        TWEAKS + 'EncoreUIKit16.dylib': build / 'uikit/EncoreUIKit16.dylib',
+        TWEAKS + 'EncoreInstaller.dylib': installer,
+    }
+    texts = {
+        TWEAKS + 'EncoreUIKit16.plist': ROOT / 'shims/uikit/EncoreUIKit16.plist',
+        TWEAKS + 'EncoreInstaller.plist': HERE / 'installer/EncoreInstaller.plist',
+        'usr/share/doc/encore-lite/LICENSE': ROOT / 'LICENSE',
+        'usr/share/doc/encore-lite/THIRD_PARTY_NOTICES.md': ROOT / 'THIRD_PARTY_NOTICES.md',
+        'usr/share/doc/encore-lite/ipadecrypt-LICENSE': ROOT / 'third_party/ipadecrypt-helper/LICENSE',
+        **{'usr/share/doc/encore-lite/' + p.name: p for p in sorted((ROOT / 'docs/licenses').iterdir())},
+        **{DATA + p.name: p for p in sorted(data.iterdir())},
+    }
+    files = {k: (v.read_bytes(), 0o755) for k, v in binaries.items()}
+    files.update({k: (v.read_bytes(), 0o644) for k, v in texts.items()})
+    # Apps that see the phone as it is (shims/mobile/JailbreakHiding.m).
+    for name in (ROOT / 'shims/modern/show-jailbreak.txt').read_text().split():
+        files['usr/lib/encore27/show-jailbreak/' + name] = (b'', 0o644)
+    jobs = 'Library/LaunchDaemons/%s.plist'
+    files[jobs % 'dev.encore.widget-memory'] = (job('dev.encore.widget-memory', ['/usr/libexec/encore-lite/widget-memory'], KeepAlive=True), 0o644)
+    files[jobs % 'dev.encore.patch'] = (job(
+        'dev.encore.patch', ['/usr/bin/encore-patch', 'auto'], WatchPaths=['/var/containers/Bundle/Application'], StartInterval=1800,
+        ProcessType='Interactive', StandardOutPath='/var/log/encore-patch.log', StandardErrorPath='/var/log/encore-patch.log',
+        EnvironmentVariables={'PATH': '/usr/bin:/bin:/usr/sbin:/sbin'}), 0o644)
+    return files
+
+
+def archive(files):
+    raw = io.BytesIO()
+    with tarfile.open(fileobj=raw, mode='w', format=tarfile.GNU_FORMAT) as tar:
+        def add(name, data=None, mode=0o755):
+            entry = tarfile.TarInfo('./' + name if name else './')
+            entry.mtime, entry.uname, entry.gname, entry.mode = TIME, 'root', 'wheel', mode
+            entry.type = tarfile.DIRTYPE if data is None else tarfile.REGTYPE
+            entry.size = len(data or b'')
+            tar.addfile(entry, io.BytesIO(data) if data is not None else None)
+        for folder in sorted({'/'.join(n.split('/')[:i]) for n in files for i in range(n.count('/') + 1)}):
+            add(folder)
+        for name, (data, mode) in sorted(files.items()):
+            add(name, data, mode)
+    return lzma.compress(raw.getvalue(), preset=9)
+
+
+def package(files):
+    for name, (data, _mode) in files.items():
+        assert b'/Users/' not in data, 'local path in ' + name
+    control = (HERE / 'package/control').read_text()
+    size = sum(len(d) for d, _ in files.values()) // 1024
+    meta = {'control': ((control.rstrip('\n') + '\nInstalled-Size: %d\n' % size).encode(), 0o644),
+            'md5sums': (''.join('%s  %s\n' % (hashlib.md5(d).hexdigest(), n) for n, (d, _) in sorted(files.items())).encode(), 0o644)}
+    for script in ('postinst', 'prerm', 'postrm'):
+        meta[script] = ((HERE / 'package' / script).read_bytes(), 0o755)
+    fields = dict(line.split(': ', 1) for line in control.splitlines() if ': ' in line and line[0] != ' ')
+    out = OUT / ('%s_%s_%s.deb' % (fields['Package'], fields['Version'], fields['Architecture']))
+    deb = b'!<arch>\n'
+    for name, data in (('debian-binary', b'2.0\n'), ('control.tar.xz', archive(meta)), ('data.tar.xz', archive(files))):
+        deb += ('%-16s%-12d%-6d%-6d%-8s%-10d`\n' % (name, TIME, 0, 0, '100644', len(data))).encode() + data + b'\n' * (len(data) % 2)
+    out.write_bytes(deb)
+    return out
+
+
+def main():
+    (OUT / 'host').mkdir(parents=True, exist_ok=True)
+    data = data_files()
+    if '--host' in sys.argv:
+        run('clang++', '-std=c++17', '-fobjc-arc', *PATCHER, *FLAGS, '-o', OUT / 'host/encore-patch')
+        return
+    with ThreadPoolExecutor() as pool:
+        host = pool.submit(run, 'clang++', '-std=c++17', '-fobjc-arc', *PATCHER, *FLAGS, '-o', OUT / 'host/encore-patch')
+        patcher = pool.submit(device, PATCHER, 'encore-patch', '-std=c++17', entitlements=HERE / 'patcher/entitlements.plist')
+        installer = pool.submit(device, [HERE / 'installer/EncoreInstaller.m'], 'EncoreInstaller.dylib', '-dynamiclib', '-install_name',
+                                '/Library/MobileSubstrate/DynamicLibraries/EncoreInstaller.dylib')
+        host.result()
+        files = components(patcher.result(), installer.result(), data)
+    out = package(files)
+    print('%s: %d files, %.1f MB' % (out, len(files), out.stat().st_size / 1e6))
+
+
+if __name__ == '__main__':
+    main()

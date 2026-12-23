@@ -26,6 +26,7 @@ typedef struct {
     const char *out_ipa;     // output IPA path; ignored when execs_only is set
     int skip_appex;          // skip the appex pass; extensions stay encrypted
     int execs_only;          // emit framed Mach-O records on stdout; no zip
+    int out_dir;             // out_ipa is a folder: leave the decrypted .app in it; no zip
 } decrypt_args_t;
 
 typedef struct {
