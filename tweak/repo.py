@@ -21,6 +21,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 OUT = ROOT / 'build/tweak/repo'
 URL = 'https://repo.px86.dev'
+# Sileo refuses a source that does not name the phone's own architecture, even if it has nothing for it.
+ARCHITECTURES = 'iphoneos-arm iphoneos-arm64 iphoneos-arm64e'
 APPSYNC = 'https://github.com/akemin-dayo/AppSync'
 APPSYNC_COMMIT = '235aca6cddfbdc9fa87fcb5b2aec2df37ed6d65a'
 OFFICIAL = {        # published name: (address, SHA-256)
@@ -41,7 +43,8 @@ code{font-size:15px}li{margin:6px 0}</style>
 <p>Or add <code>%s</code> as a source by hand.</p>
 <h2>Encore Lite %s</h2>
 <p>Runs App Store apps that need iOS 17 or 18 on iOS 16.</p>
-<ul><li>For iOS 16 with a rootful palera1n jailbreak and ElleKit.</li>
+<ul><li>For iOS 16 with a <b>rootful</b> palera1n jailbreak and ElleKit. Rootless jailbreaks are not supported yet: the package does not
+show up as installable there.</li>
 <li>Sileo also installs AppSync Unified, which it needs.</li>
 <li>After installing it, get apps from the App Store as usual. Each one is adapted on the phone, which takes about a minute.</li>
 <li>Not every app works.</li></ul>
@@ -93,8 +96,8 @@ def main():
                        % (text, deb.name, len(data), hashlib.md5(data).hexdigest(), hashlib.sha256(data).hexdigest()))
     packages = '\n'.join(entries).encode()
     files = {'Packages': packages, 'Packages.gz': gzip.compress(packages, mtime=0), 'Packages.bz2': bz2.compress(packages)}
-    release = 'Origin: px86\nLabel: px86\nSuite: stable\nCodename: ios\nArchitectures: iphoneos-arm\nComponents: main\n' \
-              'Description: px86 repo\nDate: %s\n' % formatdate(usegmt=True)
+    release = 'Origin: px86\nLabel: px86\nSuite: stable\nCodename: ios\nArchitectures: %s\nComponents: main\n' \
+              'Description: px86 repo\nDate: %s\n' % (ARCHITECTURES, formatdate(usegmt=True))
     for title, kind in (('MD5Sum', 'md5'), ('SHA256', 'sha256')):
         release += '%s:\n' % title + ''.join(' %s %d %s\n' % (hashlib.new(kind, d).hexdigest(), len(d), n) for n, d in files.items())
     files.update(Release=release.encode(), **{'index.html': (PAGE % (URL, URL, version, APPSYNC)).encode()})
