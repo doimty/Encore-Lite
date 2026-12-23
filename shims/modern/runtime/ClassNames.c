@@ -12,6 +12,7 @@
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
+#include "../../common/ElleKit.h"
 
 // The same holds for CoreData 27 (loaded only for SwiftData apps) next to iOS 16's CoreData: entity descriptions name
 // their classes ("NSManagedObject"), and a lookup must return the class of the copy the ported SwiftData uses.
@@ -89,8 +90,7 @@ static void installPortedClassNames(void) {
     if (!count) return;
     gSelf = sel_registerName("self");
     qsort(table, count, sizeof *table, compare);
-    void *ellekit = dlopen("/usr/lib/libellekit.dylib", RTLD_LAZY);
-    void (*hook)(void *, void *, void **) = ellekit ? (void (*)(void *, void *, void **))dlsym(ellekit, "MSHookFunction") : NULL;
+    EncoreHookFunction hook = encoreHookFunction();
     void *target = branchTarget("objc_lookUpClass");
     if (hook && target && target == branchTarget("objc_getClass")) hook(target, (void *)lookUp, (void **)&originalLookUp);
 }

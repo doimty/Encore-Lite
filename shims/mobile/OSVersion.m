@@ -16,6 +16,7 @@
 #include <dlfcn.h>
 #include <objc/runtime.h>
 #include <string.h>
+#include "CompatLibrary.h"
 
 static NSOperatingSystemVersion reported;
 static NSString *reportedString;
@@ -23,7 +24,7 @@ static NSString *reportedString;
 static BOOL calledFromApp(const void *address) {
     Dl_info info;
     if (!dladdr(address, &info) || !info.dli_fname) return NO;
-    return strstr(info.dli_fname, "/containers/Bundle/Application/") != NULL;
+    return strstr(info.dli_fname, "/containers/Bundle/Application/") != NULL && !encoreIsEmbedded(info.dli_fname);
 }
 
 static IMP originalVersion, originalVersionString, originalAtLeast, originalSystemVersion;

@@ -6,10 +6,14 @@
 #include <stdint.h>
 #include <string.h>
 
+// By file name: it is in /usr/lib, or in the app (@loader_path/...) when the jailbreak is rootless.
 static inline bool encoreIsCompatLibrary(const char *path) {
-    return !strcmp(path, "/usr/lib/EncoreApps16.dylib") || !strcmp(path, "/usr/lib/EncoreModern16.dylib") ||
-           !strcmp(path, "@loader_path/EncoreApps16.dylib") || !strcmp(path, "@loader_path/EncoreModern16.dylib");
+    const char *slash = strrchr(path, '/'), *name = slash ? slash + 1 : path;
+    return !strcmp(name, "EncoreApps16.dylib") || !strcmp(name, "EncoreModern16.dylib");
 }
+
+// Whether an image inside an app's bundle is one of ours, put there by tweak/patcher: not the app's own code.
+static inline bool encoreIsEmbedded(const char *path) { return strstr(path, "/Frameworks/encore-lite/") != NULL; }
 
 // EncoreModern: registers a relinked image's method-list selector slots (shims/modern/runtime/ModernImages.c).
 // Callbacks that may realize an image's classes call it first; absent from the iOS 16 SwiftUI build.

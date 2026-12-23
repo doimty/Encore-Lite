@@ -1,14 +1,16 @@
 #!/usr/bin/env python3
-"""Build the Sileo package from the compatibility components in build/ and the sources in this folder.
+"""Build the Sileo packages from the compatibility components in build/ and the sources in this folder.
 
   build.py [--host]      --host: only the Mac build of encore-patch, for tweak/tests
 
-Output: build/tweak/dev.px86.encore-lite_<version>_iphoneos-arm.deb. No Apple files go in; components() lists everything.
+Output: build/tweak/dev.px86.encore-lite_<version>_<architecture>.deb, where iphoneos-arm is for rootful jailbreaks and
+iphoneos-arm64 for rootless ones. No Apple files go in; components() lists everything.
 """
 import hashlib
 import io
 import lzma
 import plistlib
+import shutil
 import subprocess
 import sys
 import tarfile
@@ -28,6 +30,8 @@ from apple_platform import target_platform  # noqa: E402
 PATCHER = [HERE / 'patcher' / n for n in ('metallib.cpp', 'rewrite.cpp', 'exports.cpp', 'main.mm')]
 FLAGS = ['-O2', '-Wall', '-Werror', '-Wno-missing-field-initializers', '-framework', 'Foundation']
 TIME = 1797984000      # fixed, so the same inputs give the same package
+ROOTS = {'iphoneos-arm': '', 'iphoneos-arm64': '/var/jb'}      # architecture -> where the jailbreak keeps its files
+COMPAT = '/usr/lib/EncoreApps16.dylib'
 DATA = 'usr/share/encore-lite/'
 TWEAKS = 'Library/MobileSubstrate/DynamicLibraries/'
 
@@ -76,17 +80,25 @@ def data_files():
     return data
 
 
+def side_by_side(library):
+    """A copy that finds EncoreApps16 in its own folder, for the libraries that are copied into apps (rootless)."""
+    out = OUT / 'device/embedded' / library.name
+    out.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy(library, out)
+    if COMPAT in subprocess.check_output(['otool', '-L', library], text=True):
+        run('install_name_tool', '-change', COMPAT, '@loader_path/EncoreApps16.dylib', out)
+        run('codesign', '-f', '-s', '-', out)
+    return out
+
+
 def job(label, program, **more):
     return plistlib.dumps(dict(Label=label, ProgramArguments=program, RunAtLoad=True, UserName='root', **more))
 
 
-def components(patcher, installer, data):
-    """Every file of the package: path -> (contents, mode)."""
+def components(root, patcher, installer, data):
+    """Every file of the package: path below the jailbreak's root -> (contents, mode)."""
     build = ROOT / 'build'
-    binaries = {
-        'usr/bin/encore-patch': patcher,
-        'usr/libexec/encore-lite/decrypt': build / 'decrypt/ipadecrypt-helper-arm64',
-        'usr/libexec/encore-lite/widget-memory': build / 'widget-memory/encore-widget-memory',
+    libraries = {
         'usr/lib/EncoreApps16.dylib': build / 'mobile/EncoreApps16.dylib',
         'usr/lib/swift/libswiftObservation.dylib': build / 'observation/libswiftObservation.dylib',
         'usr/lib/swift/libswiftSynchronization.dylib': build / 'synchronization/libswiftSynchronization.dylib',
@@ -95,6 +107,16 @@ def components(patcher, installer, data):
         'usr/lib/swift/libswift_signal.dylib': build / 'swift-signal/libswift_signal.dylib',
         'System/Library/Frameworks/ImagePlayground.framework/ImagePlayground': build / 'image-playground/ImagePlayground',
         'System/Library/Frameworks/ContactProvider.framework/ContactProvider': build / 'contacts/ContactProvider',
+    }
+    beside = 'usr/lib/'             # the folder of EncoreApps16
+    if root:                        # encore-patch copies them from one folder into the apps (kProvided in main.mm)
+        beside = 'usr/lib/encore-lite/'
+        libraries = {beside + p.name: side_by_side(p) for p in libraries.values()}
+    binaries = {
+        **libraries,
+        'usr/bin/encore-patch': patcher,
+        'usr/libexec/encore-lite/decrypt': build / 'decrypt/ipadecrypt-helper-arm64',
+        'usr/libexec/encore-lite/widget-memory': build / 'widget-memory/encore-widget-memory',
         TWEAKS + 'EncoreUIKit16.dylib': build / 'uikit/EncoreUIKit16.dylib',
         TWEAKS + 'EncoreInstaller.dylib': installer,
     }
@@ -111,12 +133,13 @@ def components(patcher, installer, data):
     files.update({k: (v.read_bytes(), 0o644) for k, v in texts.items()})
     # Apps that see the phone as it is (shims/mobile/JailbreakHiding.m).
     for name in (ROOT / 'shims/modern/show-jailbreak.txt').read_text().split():
-        files['usr/lib/encore27/show-jailbreak/' + name] = (b'', 0o644)
+        files[beside + 'encore27/show-jailbreak/' + name] = (b'', 0o644)
     jobs = 'Library/LaunchDaemons/%s.plist'
-    files[jobs % 'dev.encore.widget-memory'] = (job('dev.encore.widget-memory', ['/usr/libexec/encore-lite/widget-memory'], KeepAlive=True), 0o644)
+    files[jobs % 'dev.encore.widget-memory'] = (job('dev.encore.widget-memory', [root + '/usr/libexec/encore-lite/widget-memory'], KeepAlive=True), 0o644)
     files[jobs % 'dev.encore.patch'] = (job(
-        'dev.encore.patch', ['/usr/bin/encore-patch', 'auto'], WatchPaths=['/var/containers/Bundle/Application'], StartInterval=1800,
-        ProcessType='Interactive', StandardOutPath='/var/log/encore-patch.log', StandardErrorPath='/var/log/encore-patch.log',
+        'dev.encore.patch', [root + '/usr/bin/encore-patch', 'auto'], WatchPaths=['/var/containers/Bundle/Application'], StartInterval=1800,
+        ProcessType='Interactive', StandardOutPath=root + '/var/log/encore-patch.log',
+        StandardErrorPath=root + '/var/log/encore-patch.log',
         EnvironmentVariables={'PATH': '/usr/bin:/bin:/usr/sbin:/sbin'}), 0o644)
     return files
 
@@ -137,15 +160,18 @@ def archive(files):
     return lzma.compress(raw.getvalue(), preset=9)
 
 
-def package(files):
+def package(architecture, files):
+    root = ROOTS[architecture]
+    fill = lambda name: (HERE / 'package' / name).read_text().replace('@ARCHITECTURE@', architecture).replace('@ROOT@', root)
+    files = {root.lstrip('/') + '/' * bool(root) + name: file for name, file in files.items()}
     for name, (data, _mode) in files.items():
         assert b'/Users/' not in data, 'local path in ' + name
-    control = (HERE / 'package/control').read_text()
+    control = fill('control')
     size = sum(len(d) for d, _ in files.values()) // 1024
     meta = {'control': ((control.rstrip('\n') + '\nInstalled-Size: %d\n' % size).encode(), 0o644),
             'md5sums': (''.join('%s  %s\n' % (hashlib.md5(d).hexdigest(), n) for n, (d, _) in sorted(files.items())).encode(), 0o644)}
-    for script in ('postinst', 'prerm', 'postrm'):
-        meta[script] = ((HERE / 'package' / script).read_bytes(), 0o755)
+    for script in ('preinst', 'postinst', 'prerm', 'postrm'):
+        meta[script] = (fill(script).encode(), 0o755)
     fields = dict(line.split(': ', 1) for line in control.splitlines() if ': ' in line and line[0] != ' ')
     out = OUT / ('%s_%s_%s.deb' % (fields['Package'], fields['Version'], fields['Architecture']))
     deb = b'!<arch>\n'
@@ -163,13 +189,19 @@ def main():
         return
     with ThreadPoolExecutor() as pool:
         host = pool.submit(run, 'clang++', '-std=c++17', '-fobjc-arc', *PATCHER, *FLAGS, '-o', OUT / 'host/encore-patch')
-        patcher = pool.submit(device, PATCHER, 'encore-patch', '-std=c++17', entitlements=HERE / 'patcher/entitlements.plist')
-        installer = pool.submit(device, [HERE / 'installer/EncoreInstaller.m'], 'EncoreInstaller.dylib', '-dynamiclib', '-install_name',
-                                '/Library/MobileSubstrate/DynamicLibraries/EncoreInstaller.dylib')
+        built = {}
+        for architecture, root in ROOTS.items():
+            folder = 'rootless/' if root else ''
+            built[architecture] = (
+                pool.submit(device, PATCHER, folder + 'encore-patch', '-std=c++17', '-DENCORE_ROOT="%s"' % root,
+                            entitlements=HERE / 'patcher/entitlements.plist'),
+                pool.submit(device, [HERE / 'installer/EncoreInstaller.m'], folder + 'EncoreInstaller.dylib', '-dynamiclib', '-install_name',
+                            '%s/%sEncoreInstaller.dylib' % (root, TWEAKS)))
         host.result()
-        files = components(patcher.result(), installer.result(), data)
-    out = package(files)
-    print('%s: %d files, %.1f MB' % (out, len(files), out.stat().st_size / 1e6))
+        for architecture, (patcher, installer) in built.items():
+            files = components(ROOTS[architecture], patcher.result(), installer.result(), data)
+            out = package(architecture, files)
+            print('%s: %d files, %.1f MB' % (out, len(files), out.stat().st_size / 1e6))
 
 
 if __name__ == '__main__':

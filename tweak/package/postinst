@@ -1,13 +1,14 @@
-#!/bin/sh
+#!@ROOT@/bin/sh
 # Load the new hooks into the installer and the App Store service, then start both jobs. Newer apps that are already
 # installed are adapted right away.
+PATH="@ROOT@/usr/bin:@ROOT@/bin:@ROOT@/usr/sbin:@ROOT@/sbin:$PATH"
 [ "$1" = configure ] || [ "$1" = triggered ] || exit 0
-mkdir -p /var/lib/encore-lite && chmod 700 /var/lib/encore-lite
+mkdir -p @ROOT@/var/log
 for name in installd appstored installcoordinationd com.apple.MobileInstallationHelperService; do
     killall -9 "$name" 2>/dev/null
 done
 for job in dev.encore.widget-memory dev.encore.patch; do
-    launchctl unload "/Library/LaunchDaemons/$job.plist" 2>/dev/null
-    launchctl load "/Library/LaunchDaemons/$job.plist"
+    launchctl unload "@ROOT@/Library/LaunchDaemons/$job.plist" 2>/dev/null
+    launchctl load "@ROOT@/Library/LaunchDaemons/$job.plist"
 done
 exit 0

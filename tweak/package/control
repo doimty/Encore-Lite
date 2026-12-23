@@ -1,7 +1,7 @@
 Package: dev.px86.encore-lite
 Name: Encore Lite
-Version: 0.1.1
-Architecture: iphoneos-arm
+Version: 0.2.0
+Architecture: @ARCHITECTURE@
 Section: Tweaks
 Maintainer: px86 <68357832+px86-dev@users.noreply.github.com>
 Author: px86

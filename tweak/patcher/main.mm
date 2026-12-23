@@ -7,7 +7,7 @@
 //   encore-patch auto                  patch every app that needs it and is as the App Store delivered it
 //
 // For tests (tweak/tests):
-//   encore-patch rewrite <app> <out> <data folder> <compat library> [--tbds <folder> --findings <tsv>]
+//   encore-patch rewrite <app> <out> <data folder> <compat library> [--tbds <folder> --findings <tsv> --embed <libraries folder>]
 //   encore-patch metallib <in> <out>
 //   encore-patch probe <app>           findings for the app's binaries, as tab-separated lines
 #import <Foundation/Foundation.h>
@@ -38,10 +38,24 @@ extern "C" int memorystatus_control(uint32_t command, int32_t pid, uint32_t flag
 extern "C" int proc_listallpids(void *, int);
 extern "C" int proc_pidpath(int, void *, uint32_t);
 
-static NSString *const kState = @"/var/lib/encore-lite";                  // backups and what was patched
-static NSString *const kData = @"/usr/share/encore-lite";                 // catalog.tsv, forced.txt, split-overlays.txt
-static NSString *const kHelper = @"/usr/libexec/encore-lite/decrypt";
-static NSString *const kCompat = @"/usr/lib/EncoreApps16.dylib";
+// Where the jailbreak keeps its files: "" when rootful, "/var/jb" when rootless (tweak/build.py). iOS's own /usr/lib and /System are
+// read-only on a rootless jailbreak, so the libraries an app needs are copied into the app, where its sandbox always lets it load them.
+#ifndef ENCORE_ROOT
+#define ENCORE_ROOT ""
+#endif
+#define JB @ENCORE_ROOT
+static const bool kEmbeds = sizeof ENCORE_ROOT > 1;
+
+// Backups and what was patched. On the volume of the apps, so that the kept files share their storage.
+static NSString *const kState = kEmbeds ? @"/var/root/Library/encore-lite" : @"/var/lib/encore-lite";
+static NSString *const kData = JB "/usr/share/encore-lite";                // catalog.tsv, forced.txt, split-overlays.txt
+static NSString *const kHelper = JB "/usr/libexec/encore-lite/decrypt";
+static NSString *const kSigner = JB "/usr/bin/ldid";
+static NSString *const kLibraries = kEmbeds ? JB "/usr/lib/encore-lite" : @"/usr/lib";     // when embedding: all of kProvided, side by side
+static NSString *const kCompatName = @"/usr/lib/EncoreApps16.dylib";       // as the rewriter names it, wherever the file is
+static NSString *const kCompat = kEmbeds ? JB "/usr/lib/encore-lite/EncoreApps16.dylib" : kCompatName;
+static NSString *const kEmbedded = @"Frameworks/encore-lite";              // in an app; shims/mobile/CompatLibrary.h knows this name
+static NSString *const kMarkers = @"encore27/show-jailbreak";              // next to EncoreApps16 (shims/mobile/JailbreakHiding.m)
 static NSString *const kWork = @"/private/var/tmp";
 static NSString *const kApps = @"/var/containers/Bundle/Application";
 
@@ -120,6 +134,41 @@ static int run(NSArray<NSString *> *args, NSString *stdoutPath = nil, NSString *
     return WIFEXITED(status) ? WEXITSTATUS(status) : 128 + WTERMSIG(status);
 }
 
+// ------------------------------------------------------------------------------------------------- embedding
+
+// The libraries of this package that take the place of system ones, by install name.
+static const char *const kProvided[] = {
+    "/usr/lib/EncoreApps16.dylib", "/usr/lib/swift/libswiftObservation.dylib", "/usr/lib/swift/libswiftSynchronization.dylib",
+    "/usr/lib/swift/libswift_errno.dylib", "/usr/lib/swift/libswift_stdio.dylib", "/usr/lib/swift/libswift_signal.dylib",
+    "/System/Library/Frameworks/ImagePlayground.framework/ImagePlayground",
+    "/System/Library/Frameworks/ContactProvider.framework/ContactProvider",
+};
+static std::string fileName(const std::string &path) { return path.substr(path.rfind('/') + 1); }
+
+// Install name -> path to load from the app's binary at `rel`.
+static std::map<std::string, std::string> embeddedPaths(NSString *rel) {
+    std::string up = "@loader_path/"; for (size_t i = 1; i < rel.pathComponents.count; i++) up += "../";
+    std::map<std::string, std::string> out;
+    for (const char *p : kProvided) out[p] = up + kEmbedded.UTF8String + "/" + fileName(p);
+    return out;
+}
+// The file to open on this system for a library an app names.
+static std::string openPath(const std::string &library) {
+    if (kEmbeds) for (const char *p : kProvided) if (library == p) return std::string(kLibraries.UTF8String) + "/" + fileName(p);
+    return library;
+}
+// The app's entries in the list of apps that see the phone as it is; an entry covers the identifiers below it.
+static NSArray<NSString *> *markersOf(NSString *identifier) {
+    NSMutableArray *out = [NSMutableArray array];
+    for (NSString *part = identifier; part.length;) {
+        NSString *marker = [kMarkers stringByAppendingPathComponent:part];
+        if (access([kLibraries stringByAppendingPathComponent:marker].fileSystemRepresentation, F_OK) == 0) [out addObject:marker];
+        NSRange dot = [part rangeOfString:@"." options:NSBackwardsSearch];
+        part = dot.location == NSNotFound ? nil : [part substringToIndex:dot.location];
+    }
+    return out;
+}
+
 // ------------------------------------------------------------------------------------------------ rewriting
 
 static std::unordered_set<std::string> readLines(NSString *path, bool firstWord) {
@@ -136,7 +185,7 @@ static std::unordered_set<std::string> readLines(NSString *path, bool firstWord)
 }
 
 static RewriteSettings settingsFrom(NSString *data, NSString *compatLibrary) {
-    RewriteSettings s; s.compatPath = kCompat.UTF8String;
+    RewriteSettings s; s.compatPath = kCompatName.UTF8String;
     s.catalog = readLines([data stringByAppendingPathComponent:@"catalog.tsv"], false);
     s.forced = readLines([data stringByAppendingPathComponent:@"forced.txt"], true);
     s.splitOverlaySymbols = readLines([data stringByAppendingPathComponent:@"split-overlays.txt"], true);
@@ -181,7 +230,7 @@ static int probe(NSString *app) {
             if (e.weak && !unlisted) continue;
             auto it = libraries.find(lib);
             if (it == libraries.end()) {
-                Library l = {dlopen(lib.c_str(), RTLD_LAZY | RTLD_LOCAL), nullptr};
+                Library l = {dlopen(openPath(lib).c_str(), RTLD_LAZY | RTLD_LOCAL), nullptr};
                 if (!lib.compare(0, 8, "/System/")) l.overlay = dlopen(("/usr/lib/swift/libswift" + lib.substr(lib.rfind('/') + 1) + ".dylib").c_str(), RTLD_LAZY | RTLD_LOCAL);
                 it = libraries.emplace(lib, l).first;
             }
@@ -239,8 +288,10 @@ static Signing signingFor(const Bytes &d) {
 
 struct Change { NSString *path; Bytes data; Signing signing; };
 
-// The files of an app that change, by relative path.
-static std::vector<Change> rewriteApp(NSString *app, const RewriteSettings &settings, const Findings &found, ExportSource &exports, bool verbose) {
+// The files of an app that change, by relative path. With `embedded`, the binaries load this package's libraries from the app, and
+// it receives the install names of those that have to be there.
+static std::vector<Change> rewriteApp(NSString *app, const RewriteSettings &settings, const Findings &found, ExportSource &exports, bool verbose,
+                                      std::set<std::string> *embedded) {
     std::vector<Change> changes;
     NSArray *widgets = widgetExtensions(app);
     for (NSString *rel in filesBelow(app)) @autoreleasepool {
@@ -256,6 +307,7 @@ static std::vector<Change> rewriteApp(NSString *app, const RewriteSettings &sett
         Bytes original = readFile(path); RewriteReport report;
         try {
             Bytes out = encore_rewrite_macho(original, settings, found, exports, widget, report);
+            if (embedded) out = encore_move_libraries(out, embeddedPaths(rel), *embedded);
             if (verbose) say(@"  %@: %d redirected, %d weak, %d stand-ins", rel, report.redirected, report.weakened, report.standIns);
             changes.push_back({rel, std::move(out), signingFor(original)});
         } catch (const std::runtime_error &e) {
@@ -265,9 +317,16 @@ static std::vector<Change> rewriteApp(NSString *app, const RewriteSettings &sett
             // Store delivered it. Only a chained-fixup binary we must edit but cannot read (still encrypted) is fatal, and an
             // extension is skipped rather than blocking the whole app.
             if (encore_is_encrypted(original) && [rel rangeOfString:@".appex/"].location == NSNotFound
-                    && encore_needs_rewrite(original, settings, found, exports)) fail(@"%@ is still encrypted", rel);
+                    && (encore_needs_rewrite(original, settings, found, exports) || (embedded && encore_requires(original, embeddedPaths(rel)))))
+                fail(@"%@ is still encrypted", rel);
+            // Left as it is, but what it loads from this package is not at the system's path.
+            if (embedded && !encore_is_encrypted(original)) {
+                std::set<std::string> moved; Bytes out = encore_move_libraries(original, embeddedPaths(rel), moved);
+                if (!moved.empty()) { embedded->insert(moved.begin(), moved.end()); changes.push_back({rel, std::move(out), signingFor(original)}); }
+            }
         }
     }
+    if (embedded && !embedded->empty()) embedded->insert(kCompatName.UTF8String);       // the others may need it
     return changes;
 }
 
@@ -306,7 +365,10 @@ static Condition conditionOf(const App &a) {
         uint32_t c[6]; memcpy(c, d.data() + at, 24);
         if (c[1] < 8 || at + c[1] > d.size()) return Unreadable;
         if (c[0] == 0x2c && c[4]) return Store;             // LC_ENCRYPTION_INFO_64, cryptid
-        if (c[0] == 0xc && c[2] < c[1]) patched |= !strncmp((const char *)d.data() + at + c[2], "/usr/lib/Encore", std::min<size_t>(c[1] - c[2], 15));
+        if (c[0] == 0xc && c[2] < c[1]) {
+            const char *name = (const char *)d.data() + at + c[2]; std::string library(name, strnlen(name, c[1] - c[2]));
+            patched |= !library.compare(0, 15, "/usr/lib/Encore") || library.find("/encore-lite/EncoreApps16.dylib") != std::string::npos;
+        }
         at += c[1];
     }
     return patched ? Patched : Foreign;                     // Foreign: decrypted by something else, or on another library
@@ -332,6 +394,28 @@ static void stopApp(const App &a) {
     }
 }
 
+// Copies the package's files an app needs into it: `names` is relative to kLibraries and to kEmbedded.
+static void embed(const App &a, NSArray<NSString *> *names) {
+    struct stat like, folder;
+    if (stat([a.path stringByAppendingPathComponent:a.executable].fileSystemRepresentation, &like) || stat(a.path.fileSystemRepresentation, &folder)) fail(@"%@ cannot be read", a.name);
+    for (NSString *name in names) @autoreleasepool {
+        NSString *rel = [kEmbedded stringByAppendingPathComponent:name], *at = a.path;
+        for (NSString *part in rel.stringByDeletingLastPathComponent.pathComponents) {
+            at = [at stringByAppendingPathComponent:part];
+            if (!mkdir(at.fileSystemRepresentation, 0755)) (void)lchown(at.fileSystemRepresentation, folder.st_uid, folder.st_gid);
+            else if (errno != EEXIST) fail(@"cannot create %@: %s", at, strerror(errno));
+        }
+        Bytes b = readFile([kLibraries stringByAppendingPathComponent:name]);
+        writeFile([a.path stringByAppendingPathComponent:rel], b.data(), b.size(), &like);
+    }
+}
+// Identifies the version of the embedded files.
+static NSString *digestOf(NSArray<NSString *> *names) {
+    NSMutableString *s = [NSMutableString string];
+    for (NSString *n in names) [s appendFormat:@"%@ %@\n", sha256([kLibraries stringByAppendingPathComponent:n]), n];
+    return s;
+}
+
 // Puts the kept files back. The main program goes last in both directions, so its state tells whether a swap finished.
 static void putBack(const App &a, NSDictionary *record) {
     NSString *originals = [recordFolder(a.identifier) stringByAppendingPathComponent:@"originals"];
@@ -341,6 +425,9 @@ static void putBack(const App &a, NSDictionary *record) {
         Bytes b = readFile(from);
         writeFile([a.path stringByAppendingPathComponent:rel], b.data(), b.size(), &st);
     }
+    if (![record[@"embedded"] count]) return;
+    remove([a.path stringByAppendingPathComponent:kEmbedded]);
+    rmdir([a.path stringByAppendingPathComponent:kEmbedded.stringByDeletingLastPathComponent].fileSystemRepresentation);     // if nothing else is in it
 }
 static bool describes(NSDictionary *record, const App &a) { return [a.path isEqual:record[@"path"]] && [a.version isEqual:record[@"version"]]; }
 
@@ -376,7 +463,8 @@ static void patchApp(const App &a) {
 
         RewriteSettings settings = settingsFrom(kData, kCompat);
         auto exports = encore_cache_exports();
-        std::vector<Change> changes = rewriteApp(copy, settings, found, *exports, true);
+        std::set<std::string> libraries;
+        std::vector<Change> changes = rewriteApp(copy, settings, found, *exports, true, kEmbeds ? &libraries : nullptr);
         bool main = false; for (auto &c : changes) main |= [c.path isEqual:a.executable];
         if (!main) fail(@"its program could not be rewritten");
 
@@ -390,7 +478,7 @@ static void patchApp(const App &a) {
             NSString *plist = [work stringByAppendingPathComponent:@"entitlements.plist"];
             [c.signing.entitlements writeToFile:plist atomically:NO];
             NSString *identifier = c.signing.identifier.length ? c.signing.identifier : c.path.lastPathComponent;
-            if (run(@[@"/usr/bin/ldid", [@"-S" stringByAppendingString:plist], @"-Cadhoc", [@"-I" stringByAppendingString:identifier], path])) fail(@"cannot sign %@", c.path);
+            if (run(@[kSigner, [@"-S" stringByAppendingString:plist], @"-Cadhoc", [@"-I" stringByAppendingString:identifier], path])) fail(@"cannot sign %@", c.path);
         }
 
         [names addObject:a.executable];
@@ -402,10 +490,15 @@ static void patchApp(const App &a) {
             NSString *to = [originals stringByAppendingPathComponent:rel]; makeFolder(to.stringByDeletingLastPathComponent);
             if (copyfile([a.path stringByAppendingPathComponent:rel].fileSystemRepresentation, to.fileSystemRepresentation, nullptr, COPYFILE_ALL | COPYFILE_CLONE)) fail(@"cannot keep %@: %s", rel, strerror(errno));
         }
-        NSDictionary *entry = @{@"path": a.path, @"version": a.version, @"files": names, @"library": sha256(kCompat), @"date": NSDate.date};
+        NSMutableArray *embedded = [NSMutableArray array];
+        for (auto &l : libraries) [embedded addObject:@(fileName(l).c_str())];
+        if (kEmbeds) [embedded addObjectsFromArray:markersOf(a.identifier)];
+        NSDictionary *entry = @{@"path": a.path, @"version": a.version, @"files": names, @"embedded": embedded,
+                                @"library": kEmbeds ? digestOf(embedded) : sha256(kCompat), @"date": NSDate.date};
         if (![entry writeToFile:[record stringByAppendingPathComponent:@"record.plist"] atomically:YES]) fail(@"cannot write the record");
         stopApp(a);
         try {
+            embed(a, embedded);
             for (NSString *rel in names) @autoreleasepool {
                 NSString *to = [a.path stringByAppendingPathComponent:rel]; struct stat st;
                 if (stat(to.fileSystemRepresentation, &st)) fail(@"%@ disappeared", rel);
@@ -431,6 +524,23 @@ static void restoreApp(NSString *identifier) {
 
 static NSString *statePath(NSString *name) { return [kState stringByAppendingPathComponent:name]; }
 
+// An update of the package reaches apps that carry its libraries only when they are copied again.
+static void refreshEmbedded(const std::vector<App> &apps) {
+    if (!kEmbeds) return;
+    for (auto &a : apps) @autoreleasepool {
+        NSDictionary *record = recordOf(a.identifier);
+        if (![record[@"embedded"] count] || !describes(record, a) || conditionOf(a) != Patched) continue;
+        try {
+            NSString *now = digestOf(record[@"embedded"]);
+            if ([now isEqual:record[@"library"]]) continue;
+            embed(a, record[@"embedded"]);
+            NSMutableDictionary *updated = [record mutableCopy]; updated[@"library"] = now;
+            if (![updated writeToFile:[recordFolder(a.identifier) stringByAppendingPathComponent:@"record.plist"] atomically:YES]) fail(@"cannot write the record");
+            say(@"%@: libraries updated", a.name);
+        } catch (const std::exception &e) { say(@"%@: libraries not updated: %s", a.name, e.what()); }
+    }
+}
+
 // Patches what the App Store installed or updated since the last run. An app that fails is tried again on later runs
 // (the phone may have been locked), three times for each version.
 static int automaticPass() {
@@ -438,6 +548,7 @@ static int automaticPass() {
         if ([name hasPrefix:@"encore-patch-"]) remove([kWork stringByAppendingPathComponent:name]);
     sleep(4);                               // an app is registered shortly after its folder appears
     int patched = 0; auto apps = installedApps();
+    refreshEmbedded(apps);
     NSArray *skipped = [NSArray arrayWithContentsOfFile:statePath(@"skip.plist")];
     NSMutableDictionary *failures = [NSMutableDictionary dictionaryWithContentsOfFile:statePath(@"failures.plist")] ?: [NSMutableDictionary dictionary];
     for (auto &a : apps) {
@@ -477,7 +588,7 @@ static void setSkipped(NSString *identifier, bool skipped) {
 }
 
 static int lockState() {                    // one run at a time
-    makeFolder(kState);
+    makeFolder(kState); chmod(kState.fileSystemRepresentation, 0700);
     int fd = open([kState stringByAppendingPathComponent:@"lock"].fileSystemRepresentation, O_RDWR | O_CREAT | O_CLOEXEC, 0600);
     if (fd < 0 || flock(fd, LOCK_EX)) fail(@"cannot lock %@ (run as root)", kState);
     return fd;
@@ -510,13 +621,21 @@ int main(int argc, char **argv) {
                 return 0;
             }
             if ([command isEqual:@"rewrite"] && argc >= 6) {
-                RewriteSettings settings = settingsFrom(args[4], args[5]); Findings found; NSString *tbds = nil;
+                RewriteSettings settings = settingsFrom(args[4], args[5]); Findings found; NSString *tbds = nil, *embed = nil;
                 for (int i = 6; i + 1 < argc; i += 2) {
                     if ([args[i] isEqual:@"--tbds"]) tbds = args[i + 1];
+                    if ([args[i] isEqual:@"--embed"]) embed = args[i + 1];
                     if ([args[i] isEqual:@"--findings"]) { std::ifstream in(args[i + 1].fileSystemRepresentation); if (!in) fail(@"missing %@", args[i + 1]); addFindings(found, in); }
                 }
                 auto exports = tbds ? encore_tbd_exports(tbds.fileSystemRepresentation) : encore_cache_exports();
-                for (auto &c : rewriteApp(args[2], settings, found, *exports, true)) {
+                std::set<std::string> libraries;
+                auto changes = rewriteApp(args[2], settings, found, *exports, true, embed ? &libraries : nullptr);
+                for (auto &l : libraries) {
+                    NSString *name = @(fileName(l).c_str()), *to = [[args[3] stringByAppendingPathComponent:kEmbedded] stringByAppendingPathComponent:name];
+                    makeFolder(to.stringByDeletingLastPathComponent);
+                    Bytes b = readFile([embed stringByAppendingPathComponent:name]); writeFile(to, b.data(), b.size(), nullptr);
+                }
+                for (auto &c : changes) {
                     NSString *to = [args[3] stringByAppendingPathComponent:c.path]; makeFolder(to.stringByDeletingLastPathComponent);
                     writeFile(to, c.data.data(), c.data.size(), nullptr);
                 }

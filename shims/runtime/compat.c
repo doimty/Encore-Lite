@@ -11,6 +11,7 @@
 #include <mach-o/dyld.h>
 #include <os/log.h>
 #include <execinfo.h>
+#include "../common/ElleKit.h"
 
 // Some local baseline objects call these diagnostics. In regular builds
 // they must never inspect arbitrary arguments, write to disk or redirect stderr.
@@ -468,8 +469,7 @@ static void enc_install_trace_hooks(void) {
     static int hooked;
     if (!hooked) {
         hooked = 1;
-        void *ek = dlopen("/usr/lib/libellekit.dylib", RTLD_LAZY);
-        void (*hook)(void *, void *, void **) = ek ? (void (*)(void *, void *, void **))dlsym(ek, "MSHookFunction") : NULL;
+        EncoreHookFunction hook = encoreHookFunction();
         void *target = enc_follow_branch(old_sym("swift_conformsToProtocol"));
         enc_get_type_name = (struct enc_type_name (*)(const void *, int))old_sym("swift_getTypeName");
         if (hook && target) hook(target, (void *)enc_traced_conforms, (void **)&enc_orig_conforms);
@@ -587,8 +587,7 @@ static const void *enc_child_metadata(const void *type, intptr_t index, const ch
 
 __attribute__((constructor))
 static void encore_hook_mangled_names(void) {
-    void *ek = dlopen("/usr/lib/libellekit.dylib", RTLD_LAZY);
-    void (*hook)(void *, void *, void **) = ek ? (void (*)(void *, void *, void **))dlsym(ek, "MSHookFunction") : NULL;
+    EncoreHookFunction hook = encoreHookFunction();
     void *target = old_sym("swift_getTypeByMangledName");
     if (hook && target) hook(target, (void *)enc_hook_type_by_name, (void **)&g_enc_orig_type_by_name);
     void *child = enc_follow_branch(old_sym("swift_reflectionMirror_recursiveChildMetadata"));

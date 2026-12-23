@@ -8,6 +8,7 @@
 #include <ctype.h>
 #include <math.h>
 #include <stdlib.h>
+#include "../common/ElleKit.h"
 static void EncoreBakePath(NSString *d, const double m[6], NSMutableString *out) {
     const char *p = d.UTF8String;
     char command = 0;
@@ -85,8 +86,7 @@ static CFTypeRef EncoreSymbolDocument(CFDataRef data, CFDictionaryRef options) {
 
 __attribute__((constructor)) static void EncoreInstallSymbolTransforms(void) {
     void *svg = dlopen("/System/Library/PrivateFrameworks/CoreSVG.framework/CoreSVG", RTLD_LAZY);
-    void *kit = dlopen("/usr/lib/libellekit.dylib", RTLD_LAZY);
     void *target = svg ? dlsym(svg, "CGSVGDocumentCreateFromData") : NULL;
-    void (*hook)(void *, void *, void **) = kit ? (void (*)(void *, void *, void **))dlsym(kit, "MSHookFunction") : NULL;
+    EncoreHookFunction hook = encoreHookFunction();
     if (target && hook) hook(target, (void *)EncoreSymbolDocument, (void **)&EncoreSVGDocument);
 }

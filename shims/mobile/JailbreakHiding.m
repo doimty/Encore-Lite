@@ -24,6 +24,7 @@
 #import <string.h>
 #import <sys/stat.h>
 #import <unistd.h>
+#import "../common/ElleKit.h"
 
 static const char *const kHiddenPrefixes[] = {
     "/Applications/Cydia.app", "/Applications/Sileo.app", "/Applications/Zebra.app", "/Applications/Installer.app",
@@ -54,7 +55,7 @@ static const char *const kHiddenPrefixes[] = {
 static const char *const kHiddenImageSubstrings[] = {
     "EncoreApps16", "EncoreModern16", "encorecompat", "encore-", "libellekit", "ellekit", "substrate", "Substrate", "TweakInject",
     "libhooker", "systemhook", "libroot", "libjailbreak", "Frida", "frida", "cycript", "SSLKillSwitch", "/cores/binpack",
-    "libswift_errno", "libswift_stdio", "libswift_signal",
+    "libswift_errno", "libswift_stdio", "libswift_signal", "/var/jb/", "/procursus/",      // the last two: rootless
 };
 
 static const char *const kHiddenSchemes[] = {"cydia", "sileo", "zbra", "installer", "filza", "activator", "undecimus"};
@@ -196,9 +197,13 @@ __attribute__((constructor))
 static void installJailbreakHiding(void) {
     // Apps listed in shims/modern/show-jailbreak.txt see the phone as it is: for a bank, an authenticator or protected
     // video, hiding it would defeat a security check. If such an app then refuses to run, that is its answer.
+    // The list is next to this library: in /usr/lib, or in the app itself when the jailbreak is rootless.
+    Dl_info own;
+    NSString *folder = dladdr((void *)installJailbreakHiding, &own) && own.dli_fname ? @(own.dli_fname).stringByDeletingLastPathComponent : @"/usr/lib";
+    folder = [folder stringByAppendingString:@"/encore27/show-jailbreak/"];
     NSString *identifier = NSBundle.mainBundle.bundleIdentifier;
     for (NSString *part = identifier; part.length; ) {      // extensions: com.app.widget is covered by com.app
-        if (access([@"/usr/lib/encore27/show-jailbreak/" stringByAppendingString:part].fileSystemRepresentation, F_OK) == 0) return;
+        if (access([folder stringByAppendingString:part].fileSystemRepresentation, F_OK) == 0) return;
         NSRange dot = [part rangeOfString:@"." options:NSBackwardsSearch];
         part = dot.location == NSNotFound ? nil : [part substringToIndex:dot.location];
     }
@@ -209,8 +214,7 @@ static void installJailbreakHiding(void) {
     swizzle(NSClassFromString(@"NSFileManager"), @selector(fileExistsAtPath:isDirectory:), (IMP)swizzledExistsDir, (IMP *)&origExistsDir);
     swizzle(UIApplication.class, @selector(canOpenURL:), (IMP)swizzledCanOpen, (IMP *)&origCanOpen);
 
-    void *ek = dlopen("/usr/lib/libellekit.dylib", RTLD_LAZY);
-    void (*hook)(void *, void *, void **) = ek ? (void (*)(void *, void *, void **))dlsym(ek, "MSHookFunction") : NULL;
+    EncoreHookFunction hook = encoreHookFunction();
     if (!hook) return;
     hookC(hook, "stat", hook_stat, (void **)&real_stat);
     hookC(hook, "lstat", hook_lstat, (void **)&real_lstat);

@@ -7,7 +7,8 @@ keybag, media and network services stay iOS 16's own. Newer SwiftUI apps can use
 cache as ordinary libraries.
 
 There is a package for Sileo at <https://repo.px86.dev>. It adapts apps on the phone, right after the App Store installs them, and
-covers apps that work with iOS 16's own SwiftUI. See [docs/TWEAK.md](docs/TWEAK.md).
+covers apps that work with iOS 16's own SwiftUI. It comes for rootful and rootless jailbreaks.
+See [docs/TWEAK.md](docs/TWEAK.md).
 
 This is a research project tested on one device, and **a fresh clone does not build**: it needs inputs that cannot be
 distributed (below).

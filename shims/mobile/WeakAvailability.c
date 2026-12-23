@@ -440,7 +440,7 @@ static void initAvailability(void) {
         if (!mh || mh->magic != MH_MAGIC_64 || (mh->flags & MH_DYLIB_IN_CACHE)
             || (mh->filetype != MH_EXECUTE && mh->filetype != MH_DYLIB)) continue;
         const char *path = _dyld_get_image_name(i);
-        if (!path) continue;
+        if (!path || encoreIsEmbedded(path)) continue;
         const char *check = !strncmp(path, "/private/var/", 13) ? path + 8 : path;
         if (i != executable) {
             if (test || mh->filetype != MH_DYLIB) continue;

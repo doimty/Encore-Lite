@@ -59,5 +59,10 @@ Bytes encore_rewrite_macho(const Bytes &original, const RewriteSettings &setting
 // are never in the encrypted range, so it answers for an image that is still encrypted. Binaries the rewriter cannot touch
 // (no chained fixups) answer false: it would copy them unchanged anyway.
 bool encore_needs_rewrite(const Bytes &original, const RewriteSettings &settings, const Findings &found, ExportSource &exports);
+// Point the image's loads of the libraries in `paths` (install name -> path to load instead) there. The order of the libraries, and
+// so every import, stays the same. Adds what it moved to `moved`. Throws std::runtime_error when the header has no room.
+Bytes encore_move_libraries(const Bytes &original, const std::map<std::string, std::string> &paths, std::set<std::string> &moved);
+// Whether the image cannot start without one of these libraries.
+bool encore_requires(const Bytes &original, const std::map<std::string, std::string> &paths);
 // Exported names and re-exported libraries of a Mach-O file (the compat library).
 void encore_read_library(const Bytes &data, std::unordered_set<std::string> &exports, std::vector<std::string> &reexports);

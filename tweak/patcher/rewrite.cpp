@@ -14,7 +14,7 @@ namespace {
 
 enum : uint32_t {
     MAGIC = 0xFEEDFACF, LC_SEGMENT = 0x19, LC_DYLIB = 0xC, LC_WEAK = 0x80000018, LC_REEXPORT = 0x8000001F, LC_UPWARD = 0x80000023,
-    LC_LAZY = 0x20, LC_CHAINED = 0x80000034, LC_SYMBOLS = 0x2, READ_ONLY = 0x10,
+    LC_LAZY = 0x20, LC_ID = 0xD, LC_CHAINED = 0x80000034, LC_SYMBOLS = 0x2, READ_ONLY = 0x10,
 };
 [[noreturn]] void fail(const std::string &why) { throw std::runtime_error(why); }
 
@@ -75,6 +75,9 @@ const std::map<std::string, std::string> kRenamed = {
     {"_$s7SwiftUI5ImageV10systemName13variableValueACSS_SdSgtcfC", "_$encoreImageSystemVariable"},
     {"__availability_version_check", "_encore_availability_check"},
 };
+
+// swift-perception as a framework: it has to choose Observation like the app, which was built for iOS 17 without asking.
+const std::set<std::string> kPerception = {"Perception", "PerceptionCore"};
 
 bool plainFunction(const std::string &name) {
     if (starts(name, "_OBJC_")) return false;
@@ -304,13 +307,21 @@ Bytes encore_rewrite_macho(const Bytes &original, const RewriteSettings &S, cons
         report.addedLibrary = true;
     }
 
+    std::string own;                                         // this library's own name
+    eachCommand(original, [&](uint32_t cmd, uint32_t, uint64_t at) { if (cmd == LC_ID) own = encore_library_leaf(cstring(original, at + load<uint32_t>(original, at + 8))); });
     for (auto &e : info.entries) {
         auto it = kRenamed.find(e.name);
+        if (it == kRenamed.end()) continue;
+        std::string replacement = it->second;
         // An app on iOS 16's SwiftUI told that its minimum is available would reach newer SwiftUI that is not there.
-        if (it == kRenamed.end() || (e.name == "__availability_version_check" && !widget) || !inExports(it->second)) continue;
+        if (e.name == "__availability_version_check" && !widget) {
+            if (!kPerception.count(own)) continue;
+            replacement = "_encore_observation_check";
+        }
+        if (!inExports(replacement)) continue;
         memset(data.data() + e.nameOffset, 0, e.name.size());
-        memcpy(data.data() + e.nameOffset, it->second.data(), it->second.size());
-        e.name = it->second; forced.insert(e.name);
+        memcpy(data.data() + e.nameOffset, replacement.data(), replacement.size());
+        e.name = replacement; forced.insert(e.name);
     }
 
     auto overlayOrdinal = [&](const std::string &path) { return reexportOverlays.count(overlayLeaf(path)) ? compat : ordinalOf.at(path); };
@@ -370,6 +381,53 @@ Bytes encore_rewrite_macho(const Bytes &original, const RewriteSettings &S, cons
         }
     } catch (const std::runtime_error &) {}                  // leave those imports as they are
     return data;
+}
+
+Bytes encore_move_libraries(const Bytes &original, const std::map<std::string, std::string> &paths, std::set<std::string> &moved) {
+    if (load<uint32_t>(original, 0) != MAGIC) fail("not a thin arm64 Mach-O");
+    const uint64_t oldEnd = 32 + (uint64_t)load<uint32_t>(original, 20);
+    uint64_t firstData = original.size();
+    Bytes commands; std::set<std::string> found;
+    eachCommand(original, [&](uint32_t cmd, uint32_t size, uint64_t at) {
+        if (at + size > oldEnd || oldEnd > original.size()) fail("bad load command");
+        const size_t to = commands.size();
+        if (cmd == LC_SEGMENT) {
+            auto note = [&](uint64_t offset) { if (offset) firstData = std::min(firstData, offset); };
+            note(load<uint64_t>(original, at + 40));
+            for (uint32_t i = 0, n = load<uint32_t>(original, at + 64); i < n; i++) note(load<uint32_t>(original, at + 72 + (uint64_t)i * 80 + 48));
+        }
+        if (isLoad(cmd)) {
+            const uint32_t name = load<uint32_t>(original, at + 8);     // what is before the name is kept: newer linkers have flags there
+            if (name < 24 || name >= size) fail("bad load command");
+            auto it = paths.find(cstring(original, at + name));
+            if (it != paths.end()) {
+                const uint32_t grown = (uint32_t)((name + it->second.size() + 1 + 7) & ~7ULL);
+                commands.resize(to + grown);
+                memcpy(commands.data() + to, original.data() + at, name);
+                store<uint32_t>(commands, to + 4, grown);
+                memcpy(commands.data() + to + name, it->second.data(), it->second.size());
+                found.insert(it->first);
+                return;
+            }
+        }
+        commands.insert(commands.end(), original.begin() + (ptrdiff_t)at, original.begin() + (ptrdiff_t)(at + size));
+    });
+    if (found.empty()) return original;
+    if (32 + commands.size() > firstData) fail("no header room for the libraries' new paths");
+    Bytes data = original;
+    memset(data.data() + 32, 0, std::max<uint64_t>(oldEnd - 32, commands.size()));
+    memcpy(data.data() + 32, commands.data(), commands.size());
+    store<uint32_t>(data, 20, (uint32_t)commands.size());
+    moved.insert(found.begin(), found.end());
+    return data;
+}
+
+bool encore_requires(const Bytes &d, const std::map<std::string, std::string> &paths) {
+    bool yes = false;
+    eachCommand(d, [&](uint32_t cmd, uint32_t, uint64_t at) {
+        if (isLoad(cmd) && cmd != LC_WEAK && cmd != LC_LAZY) yes |= paths.count(cstring(d, at + load<uint32_t>(d, at + 8))) != 0;
+    });
+    return yes;
 }
 
 bool encore_needs_rewrite(const Bytes &original, const RewriteSettings &S, const Findings &found, ExportSource &sys) {
